@@ -1,0 +1,16 @@
+{
+  "name": "snooker-online",
+  "version": "1.0.0",
+  "description": "Online multiplayer 15-red snooker game with 2v2 teams, 2-5 player turn rotation, and solo practice.",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  }
+}

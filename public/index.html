@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Snooker Online | Classic Hall Multiplayer</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand-block">
+        <a href="/" class="brand-link" id="brand-home-link">Snooker Online</a>
+        <span class="connection-badge" id="connection-status" role="status" aria-live="polite">Connecting...</span>
+      </div>
+      <div class="header-actions">
+        <div class="player-identity">
+          <span class="identity-label">Playing as</span>
+          <strong class="identity-name" id="header-player-name">Guest</strong>
+          <button type="button" class="btn btn-secondary btn-compact" id="open-rename-btn">Change Name</button>
+        </div>
+        <div class="audio-controls" aria-label="Sound settings">
+          <button type="button" class="btn btn-secondary btn-compact" id="sound-mute-btn" aria-pressed="false">Sound: On</button>
+          <label for="sound-volume-slider" class="sr-only">Sound volume</label>
+          <input type="range" id="sound-volume-slider" class="volume-slider" min="0" max="100" value="75" aria-label="Sound volume">
+        </div>
+        <button type="button" class="btn btn-secondary btn-compact" id="open-cue-btn">Cue Design</button>
+        <button type="button" class="btn btn-secondary btn-compact" id="open-rules-btn">Rules</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="app-main">
+    <div id="global-alert" class="alert-banner hidden" role="alert" aria-live="assertive">
+      <span id="global-alert-text"></span>
+      <button type="button" class="btn-text" id="dismiss-alert-btn" aria-label="Dismiss message">Dismiss</button>
+    </div>
+
+    <!-- Lobby view -->
+    <section id="view-lobby" class="view-section lobby-grid" aria-labelledby="lobby-heading">
+      <div class="lobby-primary">
+        <h1 id="lobby-heading" class="hall-title">Classic 15-Red Snooker with Friends</h1>
+        <p class="hall-lead">
+          Open a private table for 2 to 5 players in Turn Rotation or 2v2 Teams, share the room link, or warm up on a solo practice table.
+        </p>
+
+        <div class="panel-card">
+          <h2 class="panel-heading">Your Display Name &amp; Cue</h2>
+          <form id="lobby-name-form" class="inline-form">
+            <div class="field-group grow">
+              <label for="lobby-name-input">Display name (editable anytime)</label>
+              <input
+                type="text"
+                id="lobby-name-input"
+                name="displayName"
+                maxlength="20"
+                autocomplete="nickname"
+                placeholder="Enter your name"
+                required
+              >
+            </div>
+            <button type="submit" class="btn btn-secondary">Save Name</button>
+          </form>
+          <div class="lobby-cue-row">
+            <div class="lobby-cue-meta">
+              <span class="identity-label">Selected cue:</span>
+              <strong id="lobby-cue-name" class="identity-name">Ash &amp; Rosewood</strong>
+            </div>
+            <button type="button" class="btn btn-secondary btn-compact" id="lobby-cue-btn">Choose Cue</button>
+          </div>
+        </div>
+
+        <div class="lobby-forms">
+          <form id="create-room-form" class="panel-card form-stack">
+            <h2 class="panel-heading">Create Private Room</h2>
+
+            <div class="field-group">
+              <label for="create-mode-select">Match format</label>
+              <select id="create-mode-select" name="mode">
+                <option value="rotation">Turn Rotation (2 to 5 players, individual scores)</option>
+                <option value="teams">2v2 Teams (4 players, Team A vs Team B)</option>
+              </select>
+            </div>
+
+            <div class="field-group" id="create-max-players-group">
+              <label for="create-max-players">Seat limit</label>
+              <select id="create-max-players" name="maxPlayers">
+                <option value="5" selected>Up to 5 players</option>
+                <option value="4">Up to 4 players</option>
+                <option value="3">Up to 3 players</option>
+                <option value="2">2 players (1v1)</option>
+              </select>
+            </div>
+
+            <button type="submit" class="btn btn-primary" id="create-room-submit">Create Room</button>
+          </form>
+
+          <form id="join-room-form" class="panel-card form-stack">
+            <h2 class="panel-heading">Join Friend's Room</h2>
+
+            <div class="field-group">
+              <label for="join-code-input">Room code</label>
+              <input
+                type="text"
+                id="join-code-input"
+                name="code"
+                maxlength="8"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="e.g. K7M4P2"
+                required
+              >
+            </div>
+
+            <p class="field-hint">
+              If a room is full or mid-frame, you will join as a spectator and can take an open seat between frames.
+            </p>
+
+            <button type="submit" class="btn btn-brass" id="join-room-submit">Join Room</button>
+          </form>
+        </div>
+      </div>
+
+      <aside class="lobby-secondary" aria-label="Solo practice and controls overview">
+        <div class="panel-card practice-card">
+          <h2 class="panel-heading">Solo Practice Table</h2>
+          <p class="muted-copy">
+            Test break-offs, cue spin, and full 15-red clearances on your own table right away. Runs locally in your browser with instant re-rack.
+          </p>
+          <button type="button" class="btn btn-primary" id="start-practice-btn">Start Solo Practice</button>
+        </div>
+
+        <div class="panel-card">
+          <h2 class="panel-heading">Table Controls</h2>
+          <dl class="controls-legend">
+            <dt>Aim cue</dt>
+            <dd>Drag anywhere on the table, or use Left and Right arrow keys.</dd>
+            <dt>Fine aim</dt>
+            <dd>Hold Shift while dragging, or toggle Fine Aim on touch devices.</dd>
+            <dt>Shot power &amp; strike</dt>
+            <dd>Set the power slider (or Up and Down arrows), then click Take Shot or press Space.</dd>
+            <dt>Cue spin</dt>
+            <dd>Place the strike marker on the cue ball pad for topspin, screw back, or left/right side.</dd>
+          </dl>
+        </div>
+      </aside>
+    </section>
+
+    <!-- Waiting room view -->
+    <section id="view-waiting" class="view-section hidden" aria-labelledby="waiting-heading">
+      <div class="waiting-header panel-card">
+        <div class="waiting-title-group">
+          <h1 id="waiting-heading" class="panel-title">Room <span id="waiting-room-code" class="code-token">------</span></h1>
+          <p class="muted-copy" id="waiting-mode-summary">Turn Rotation, up to 5 players</p>
+        </div>
+        <div class="waiting-header-actions">
+          <button type="button" class="btn btn-brass" id="copy-invite-btn">Copy Invite Link</button>
+          <button type="button" class="btn btn-secondary" id="leave-waiting-btn">Leave Room</button>
+        </div>
+      </div>
+
+      <div class="waiting-grid">
+        <div class="panel-card">
+          <div class="section-row">
+            <h2 class="panel-heading">Seated Players (<span id="seat-count">0</span>/<span id="seat-capacity">5</span>)</h2>
+            <button type="button" class="btn btn-secondary btn-compact" id="toggle-seat-btn">Move to Spectators</button>
+          </div>
+          <ul id="waiting-seats-list" class="roster-list" aria-live="polite"></ul>
+          <p id="waiting-empty-hint" class="empty-note hidden">
+            Waiting for friends to join. Share the invite link above so at least 2 players are seated.
+          </p>
+
+          <h3 class="sub-heading">Spectators</h3>
+          <ul id="waiting-spectators-list" class="spectator-list"></ul>
+          <p id="waiting-no-spectators" class="muted-copy small-copy">No spectators in this room.</p>
+        </div>
+
+        <div class="panel-card form-stack">
+          <h2 class="panel-heading">Match Setup</h2>
+          <p class="muted-copy small-copy" id="host-permission-note">Only the room host can adjust settings and start the frame.</p>
+
+          <div class="field-group">
+            <label for="waiting-mode-select">Match format</label>
+            <select id="waiting-mode-select">
+              <option value="rotation">Turn Rotation (2 to 5 players)</option>
+              <option value="teams">2v2 Teams (4 players)</option>
+            </select>
+          </div>
+
+          <div class="field-group" id="waiting-max-group">
+            <label for="waiting-max-select">Max seats</label>
+            <select id="waiting-max-select">
+              <option value="5">5 players</option>
+              <option value="4">4 players</option>
+              <option value="3">3 players</option>
+              <option value="2">2 players</option>
+            </select>
+          </div>
+
+          <div id="waiting-validation" class="inline-notice" role="status" aria-live="polite"></div>
+
+          <button type="button" class="btn btn-primary" id="start-match-btn">Start Frame</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Active game table view -->
+    <section id="view-game" class="view-section hidden" aria-label="Snooker table and scoreboard">
+      <div class="broadcast-bar" aria-label="Match scoreboard">
+        <div class="broadcast-meta">
+          <div class="meta-pair">
+            <span class="meta-label" id="game-room-badge">Solo Practice</span>
+            <span class="meta-value" id="game-frame-label">Frame 1</span>
+          </div>
+          <div class="meta-pair">
+            <span class="meta-label">Target</span>
+            <span class="meta-value target-readout">
+              <span class="ball-pip" id="target-ball-pip" aria-hidden="true"></span>
+              <span id="target-ball-text">Red (1)</span>
+            </span>
+          </div>
+          <div class="meta-pair">
+            <span class="meta-label">Break</span>
+            <span class="meta-value tabular" id="current-break-value">0</span>
+          </div>
+          <div class="meta-pair">
+            <span class="meta-label">Remaining</span>
+            <span class="meta-value tabular" id="points-remaining-value">147</span>
+          </div>
+          <div class="meta-actions">
+            <button type="button" class="btn btn-secondary btn-compact hidden" id="game-copy-link-btn">Copy Invite</button>
+            <button type="button" class="btn btn-secondary btn-compact hidden" id="practice-rerack-btn">Re-Rack</button>
+            <button type="button" class="btn btn-secondary btn-compact" id="game-leave-btn">Exit Table</button>
+          </div>
+        </div>
+
+        <div id="scoreboard-sides" class="scoreboard-sides" aria-live="polite"></div>
+
+        <div id="event-ticker" class="event-ticker info" role="status" aria-live="polite">
+          Ready to break.
+        </div>
+      </div>
+
+      <div class="table-stage">
+        <div class="canvas-shell">
+          <canvas
+            id="snooker-canvas"
+            width="1308"
+            height="708"
+            aria-label="Interactive 2D snooker table"
+          ></canvas>
+        </div>
+
+        <div id="frame-over-panel" class="frame-over-panel hidden" role="region" aria-labelledby="frame-over-title">
+          <div class="frame-over-content">
+            <h2 id="frame-over-title" class="panel-title">Frame Complete</h2>
+            <p id="frame-over-summary" class="hall-lead"></p>
+            <p id="frame-over-high-break" class="muted-copy"></p>
+            <div class="frame-over-actions">
+              <button type="button" class="btn btn-primary" id="rematch-btn">Play Next Frame</button>
+              <button type="button" class="btn btn-secondary hidden" id="back-to-room-lobby-btn">Room Lobby</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="control-dock" aria-label="Shot controls">
+        <div class="dock-primary-controls">
+          <div id="placement-controls" class="contextual-group hidden">
+            <p class="dock-instruction">Click or drag inside the D-zone on the left end of the table to place the cue ball.</p>
+            <button type="button" class="btn btn-brass" id="confirm-cue-btn">Confirm Cue Ball</button>
+          </div>
+
+          <div id="aiming-controls" class="aiming-row">
+            <div class="power-group">
+              <div class="power-header">
+                <label for="power-slider">Shot power</label>
+                <span id="power-percent" class="tabular">45%</span>
+              </div>
+              <input type="range" id="power-slider" min="5" max="100" value="45">
+            </div>
+
+            <div class="shot-buttons">
+              <button type="button" class="btn btn-primary" id="shoot-btn">Take Shot</button>
+              <button type="button" class="btn btn-secondary" id="fine-aim-btn" aria-pressed="false">Fine Aim: Off</button>
+            </div>
+          </div>
+
+          <div id="nomination-bar" class="contextual-group hidden" aria-label="Nominate target color">
+            <span class="dock-label">Nominate color (optional, or pot any color):</span>
+            <div class="color-chips" id="color-nomination-chips"></div>
+          </div>
+
+          <div id="foul-options-bar" class="contextual-group hidden" aria-label="Foul recovery options">
+            <button type="button" class="btn btn-brass btn-compact hidden" id="play-again-btn">Put Opponent Back In</button>
+            <button type="button" class="btn btn-secondary btn-compact hidden" id="free-ball-btn" aria-pressed="false">Nominate Free Ball</button>
+          </div>
+
+          <div class="match-utility-row">
+            <button type="button" class="btn btn-secondary btn-compact hidden" id="concede-btn">Concede Frame</button>
+            <button type="button" class="btn btn-secondary btn-compact hidden" id="skip-disconnected-btn">Skip Disconnected Player</button>
+            <span id="spectator-note" class="muted-copy small-copy hidden">Spectating live frame.</span>
+            <span id="turn-wait-note" class="muted-copy small-copy hidden">Waiting for active player to shoot.</span>
+          </div>
+        </div>
+
+        <div class="spin-widget" aria-label="Cue ball spin selector">
+          <div class="spin-header">
+            <span class="dock-label">Cue Spin</span>
+            <button type="button" class="btn-text" id="reset-spin-btn">Center</button>
+          </div>
+          <div class="spin-body">
+            <div
+              id="spin-pad"
+              class="spin-pad"
+              role="application"
+              tabindex="0"
+              aria-label="Cue ball strike point. Drag or use W A S D to set topspin, backspin, and side spin."
+            >
+              <span class="spin-crosshair-h" aria-hidden="true"></span>
+              <span class="spin-crosshair-v" aria-hidden="true"></span>
+              <span id="spin-dot" class="spin-dot" aria-hidden="true"></span>
+            </div>
+            <span id="spin-readout" class="spin-readout">Center</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>Snooker Online: 15-red rules, 2 to 5 player Turn Rotation, 2v2 Teams, and Solo Practice.</p>
+  </footer>
+
+  <!-- Rename display name dialog -->
+  <dialog id="rename-dialog" class="modal-dialog" aria-labelledby="rename-dialog-title">
+    <form id="rename-dialog-form" class="dialog-body">
+      <div class="dialog-header">
+        <h2 id="rename-dialog-title" class="panel-heading">Change Display Name</h2>
+        <button type="button" class="btn-text" data-close-dialog="rename-dialog" aria-label="Close rename dialog">Close</button>
+      </div>
+      <div class="field-group">
+        <label for="dialog-name-input">New display name</label>
+        <input
+          type="text"
+          id="dialog-name-input"
+          maxlength="20"
+          autocomplete="nickname"
+          placeholder="Enter your name"
+          required
+        >
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-secondary" data-close-dialog="rename-dialog">Cancel</button>
+        <button type="submit" class="btn btn-primary">Update Name</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Cue design picker dialog -->
+  <dialog id="cue-dialog" class="modal-dialog modal-dialog-wide" aria-labelledby="cue-dialog-title">
+    <div class="dialog-body">
+      <div class="dialog-header">
+        <h2 id="cue-dialog-title" class="panel-heading">Choose Cue Design</h2>
+        <button type="button" class="btn-text" data-close-dialog="cue-dialog" aria-label="Close cue selector">Close</button>
+      </div>
+      <p class="muted-copy small-copy">Your cue style is saved in this browser and visible to friends in your room when it is your turn.</p>
+      <div id="cue-options-grid" class="cue-options-grid" role="group" aria-label="Available snooker cue designs"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-primary" data-close-dialog="cue-dialog">Done</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Rules quick reference dialog -->
+  <dialog id="rules-dialog" class="modal-dialog" aria-labelledby="rules-dialog-title">
+    <div class="dialog-body">
+      <div class="dialog-header">
+        <h2 id="rules-dialog-title" class="panel-heading">15-Red Snooker Rules</h2>
+        <button type="button" class="btn-text" data-close-dialog="rules-dialog" aria-label="Close rules dialog">Close</button>
+      </div>
+      <ul class="rules-list">
+        <li>Alternate potting a Red (1 pt) and a Color (Yellow 2, Green 3, Brown 4, Blue 5, Pink 6, Black 7).</li>
+        <li>Colors potted while Reds remain are respotted on their own spot (or the highest open spot).</li>
+        <li>Once all 15 Reds are gone and the final nominated Color is taken, clear the Colors in order from Yellow to Black.</li>
+        <li>Fouls (in-off, missing all balls, hitting or potting a wrong ball) award 4 to 7 points and let the incoming player force the offender to play again.</li>
+        <li>If snookered on all target balls after a foul, you may toggle Free Ball and nominate any ball as the ball-on.</li>
+        <li>A tied score after the final Black triggers a sudden-death Respotted Black from the D.</li>
+        <li>In 2v2 Teams, Team A and Team B share team scores and alternate turns around the table. In Turn Rotation (2 to 5 players), each player scores individually.</li>
+      </ul>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-primary" data-close-dialog="rules-dialog">Close Rules</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
