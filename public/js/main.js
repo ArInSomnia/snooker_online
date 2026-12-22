@@ -17,7 +17,9 @@ import { ShotControls } from './controls.js';
 
 const NAME_STORAGE_KEY = 'snooker_online_display_name';
 const CUE_STORAGE_KEY = 'snooker_online_cue_id';
+const PLAYER_ID_SESSION_KEY = 'snooker_online_player_id';
 const STRIKE_ANIM_MS = 180;
+const SHOT_ACK_TIMEOUT_MS = 8000;
 
 const socket = window.io({
   transports: ['websocket', 'polling'],
@@ -128,13 +130,15 @@ const els = {
 
 const appState = {
   connected: false,
-  mySocketId: null,
+  myPlayerId: loadOrCreatePlayerId(),
   displayName: loadSavedName(),
   cueId: loadSavedCue(),
   mode: 'lobby', // 'lobby' | 'room' | 'practice'
   room: null,
   practiceGame: null,
   animating: false,
+  shotPending: false,
+  shotTimeoutId: null,
   animBalls: null,
   strikeAnim: null,
   pendingResultRoom: null,
@@ -145,6 +149,19 @@ const appState = {
   pendingAutoJoinCode: null,
   hasConnectionAlert: false
 };
+
+// Persists player identity across mobile sleep/reconnects and refreshes while keeping tabs distinct.
+function loadOrCreatePlayerId() {
+  try {
+    const existing = sessionStorage.getItem(PLAYER_ID_SESSION_KEY);
+    if (existing && existing.length >= 6) return existing;
+    const created = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    sessionStorage.setItem(PLAYER_ID_SESSION_KEY, created);
+    return created;
+  } catch {
+    return `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
 
 function loadSavedName() {
   try {
@@ -208,6 +225,14 @@ function syncAudioControls() {
   els.soundMuteBtn.textContent = sound.muted ? 'Sound: Muted' : 'Sound: On';
   els.soundVolumeSlider.value = String(Math.round(sound.volume * 100));
   els.soundVolumeSlider.disabled = sound.muted;
+}
+
+function clearShotPending() {
+  appState.shotPending = false;
+  if (appState.shotTimeoutId !== null) {
+    clearTimeout(appState.shotTimeoutId);
+    appState.shotTimeoutId = null;
+  }
 }
 
 function renderCueOptions() {
@@ -293,8 +318,9 @@ function isMyTurnNow() {
   const game = getActiveGame();
   if (!game || game.phase === 'frame_over') return false;
   if (appState.mode === 'practice') return true;
+  if (!appState.connected) return false;
   const shooter = game.players[game.turnIndex];
-  return Boolean(shooter && shooter.id === appState.mySocketId);
+  return Boolean(shooter && shooter.id === appState.myPlayerId);
 }
 
 function getDisplayBalls() {
@@ -320,10 +346,11 @@ const controls = new ShotControls({
     game: getActiveGame(),
     balls: getDisplayBalls(),
     isMyTurn: isMyTurnNow(),
-    isAnimating: appState.animating
+    isAnimating: appState.animating,
+    shotPending: appState.shotPending
   }),
   onAimChange: (aim) => {
-    if (appState.mode === 'room' && isMyTurnNow() && !appState.animating) {
+    if (appState.mode === 'room' && isMyTurnNow() && !appState.animating && !appState.shotPending) {
       socket.emit('aim:update', aim);
     }
   },
@@ -332,7 +359,7 @@ const controls = new ShotControls({
       placeCueBall(appState.practiceGame, x, y);
       return;
     }
-    if (appState.mode === 'room') {
+    if (appState.mode === 'room' && appState.connected) {
       socket.emit('game:placeCue', { x, y }, (res) => {
         if (res && !res.ok && res.error) showAlert(res.error);
       });
@@ -346,6 +373,10 @@ const controls = new ShotControls({
       return;
     }
     if (appState.mode === 'room') {
+      if (!appState.connected) {
+        showAlert('Reconnecting to server. Try confirming again in a moment.', 'error', { isConnectionAlert: true });
+        return;
+      }
       socket.emit('game:confirmCue', {}, (res) => {
         if (res && !res.ok && res.error) showAlert(res.error);
       });
@@ -361,10 +392,26 @@ const controls = new ShotControls({
       return;
     }
     if (appState.mode === 'room') {
-      els.shootBtn.disabled = true;
+      if (!appState.connected) {
+        showAlert('Reconnecting to server. Try taking your shot again in a moment.', 'error', { isConnectionAlert: true });
+        return;
+      }
+      if (appState.shotPending) return;
+      appState.shotPending = true;
+      renderUI();
+
+      appState.shotTimeoutId = setTimeout(() => {
+        if (appState.shotPending && !appState.animating) {
+          clearShotPending();
+          renderUI();
+          showAlert('Shot timed out waiting for server response. Try taking your shot again.');
+        }
+      }, SHOT_ACK_TIMEOUT_MS);
+
       socket.emit('game:shoot', shot, (res) => {
         if (res && !res.ok) {
-          els.shootBtn.disabled = false;
+          clearShotPending();
+          renderUI();
           showAlert(res.error || 'Shot could not be played.');
         }
       });
@@ -373,6 +420,7 @@ const controls = new ShotControls({
 });
 
 function startShotAnimation(preBalls, shot, resultRoom, practiceNextState, shooterCueId) {
+  clearShotPending();
   const preCue = preBalls.find((b) => b.id === 'cue');
   const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
@@ -400,6 +448,7 @@ function startShotAnimation(preBalls, shot, resultRoom, practiceNextState, shoot
 }
 
 function finishShotAnimation() {
+  clearShotPending();
   appState.animating = false;
   appState.animBalls = null;
   appState.strikeAnim = null;
@@ -430,12 +479,12 @@ function finishShotAnimation() {
 
 function animationLoop(ts) {
   if (appState.animating && appState.animBalls) {
-    const elapsedSec = Math.min(0.05, (ts - appState.animLastTs) / 1000);
+    const elapsedSec = Math.min(0.05, Math.max(0, (ts - appState.animLastTs) / 1000));
     appState.animLastTs = ts;
     appState.animAccumulator += elapsedSec;
 
     if (appState.strikeAnim) {
-      appState.strikeAnim.progress = Math.min(1, (ts - appState.strikeAnim.startedAt) / STRIKE_ANIM_MS);
+      appState.strikeAnim.progress = Math.min(1, Math.max(0, (ts - appState.strikeAnim.startedAt) / STRIKE_ANIM_MS));
     }
 
     const frameAudio = { ballHits: [], cushionHits: [], pocketDrops: [] };
@@ -504,7 +553,7 @@ function renderWaitingRoom() {
   const room = appState.room;
   if (!room) return;
 
-  const isHost = room.hostId === appState.mySocketId;
+  const isHost = room.hostId === appState.myPlayerId;
   els.waitingRoomCode.textContent = room.code;
   els.waitingModeSummary.textContent = room.mode === 'teams'
     ? '2v2 Teams (4 players: Team A vs Team B)'
@@ -513,7 +562,7 @@ function renderWaitingRoom() {
   els.seatCount.textContent = String(room.seats.length);
   els.seatCapacity.textContent = String(room.capacity);
 
-  const amSeated = room.seats.some((s) => s.id === appState.mySocketId);
+  const amSeated = room.seats.some((s) => s.id === appState.myPlayerId);
   els.toggleSeatBtn.textContent = amSeated ? 'Move to Spectators' : 'Take Open Seat';
   els.toggleSeatBtn.disabled = amSeated ? room.seats.length <= 1 : room.seats.length >= room.capacity;
 
@@ -531,7 +580,7 @@ function renderWaitingRoom() {
     left.appendChild(num);
 
     const nameEl = document.createElement('strong');
-    nameEl.textContent = seat.id === appState.mySocketId ? `${seat.name} (You)` : seat.name;
+    nameEl.textContent = seat.id === appState.myPlayerId ? `${seat.name} (You)` : seat.name;
     left.appendChild(nameEl);
 
     const cueLabel = document.createElement('span');
@@ -546,6 +595,13 @@ function renderWaitingRoom() {
       left.appendChild(hostTag);
     }
 
+    if (!seat.connected) {
+      const dcTag = document.createElement('span');
+      dcTag.className = 'role-tag';
+      dcTag.textContent = 'Reconnecting';
+      left.appendChild(dcTag);
+    }
+
     if (room.mode === 'teams') {
       const teamTag = document.createElement('span');
       teamTag.className = `role-tag ${seat.team === 0 ? 'team-a' : 'team-b'}`;
@@ -555,10 +611,10 @@ function renderWaitingRoom() {
 
     li.appendChild(left);
 
-    if (room.mode === 'teams' && (isHost || seat.id === appState.mySocketId)) {
-      const teamBtns = document.createElement('div');
-      teamBtns.className = 'team-controls';
+    const actions = document.createElement('div');
+    actions.className = 'team-controls';
 
+    if (room.mode === 'teams' && (isHost || seat.id === appState.myPlayerId)) {
       const btnA = document.createElement('button');
       btnA.type = 'button';
       btnA.className = 'btn btn-secondary btn-compact';
@@ -581,20 +637,37 @@ function renderWaitingRoom() {
         });
       });
 
-      teamBtns.append(btnA, btnB);
-      li.appendChild(teamBtns);
+      actions.append(btnA, btnB);
+    }
+
+    if (isHost && !seat.connected) {
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'btn btn-secondary btn-compact';
+      removeBtn.textContent = 'Remove';
+      removeBtn.addEventListener('click', () => {
+        socket.emit('room:removeSeat', { targetPlayerId: seat.id }, (res) => {
+          if (res && !res.ok && res.error) showAlert(res.error);
+        });
+      });
+      actions.appendChild(removeBtn);
+    }
+
+    if (actions.childNodes.length > 0) {
+      li.appendChild(actions);
     }
 
     els.waitingSeatsList.appendChild(li);
   });
 
-  els.waitingEmptyHint.classList.toggle('hidden', room.seats.length >= 2);
+  const connectedSeats = room.seats.filter((s) => s.connected);
+  els.waitingEmptyHint.classList.toggle('hidden', connectedSeats.length >= 2);
 
   els.waitingSpectatorsList.innerHTML = '';
   room.spectators.forEach((spec) => {
     const li = document.createElement('li');
     li.className = 'roster-item';
-    li.textContent = spec.id === appState.mySocketId ? `${spec.name} (You)` : spec.name;
+    li.textContent = spec.id === appState.myPlayerId ? `${spec.name} (You)` : spec.name;
     els.waitingSpectatorsList.appendChild(li);
   });
   els.waitingNoSpectators.classList.toggle('hidden', room.spectators.length > 0);
@@ -611,17 +684,17 @@ function renderWaitingRoom() {
   let canStart = false;
   let statusMessage = '';
   if (room.mode === 'teams') {
-    const teamA = room.seats.filter((s) => s.team === 0).length;
-    const teamB = room.seats.filter((s) => s.team === 1).length;
+    const teamA = connectedSeats.filter((s) => s.team === 0).length;
+    const teamB = connectedSeats.filter((s) => s.team === 1).length;
     if (teamA === 2 && teamB === 2) {
       canStart = true;
       statusMessage = 'Ready for 2v2 Teams: 2 players on Team A and 2 players on Team B.';
     } else {
       statusMessage = `Need 2 players on Team A (${teamA}/2) and 2 on Team B (${teamB}/2) to start 2v2.`;
     }
-  } else if (room.seats.length >= 2) {
+  } else if (connectedSeats.length >= 2) {
     canStart = true;
-    statusMessage = `Ready to start Turn Rotation with ${room.seats.length} players.`;
+    statusMessage = `Ready to start Turn Rotation with ${connectedSeats.length} players.`;
   } else {
     statusMessage = 'Need at least 2 seated players to start Turn Rotation.';
   }
@@ -637,8 +710,8 @@ function renderGameView() {
 
   const isPractice = appState.mode === 'practice';
   const room = appState.room;
-  const isHost = !isPractice && room?.hostId === appState.mySocketId;
-  const amSeated = isPractice || room?.seats.some((s) => s.id === appState.mySocketId);
+  const isHost = !isPractice && room?.hostId === appState.myPlayerId;
+  const amSeated = isPractice || room?.seats.some((s) => s.id === appState.myPlayerId);
   const myTurn = isMyTurnNow();
   const activeShooter = game.players[game.turnIndex];
 
@@ -727,7 +800,7 @@ function renderGameView() {
   }
 
   const canPlace = myTurn && game.phase === 'placing_cue' && !appState.animating;
-  const canAim = myTurn && game.phase === 'aiming' && !appState.animating;
+  const canAim = myTurn && game.phase === 'aiming' && !appState.animating && !appState.shotPending;
 
   els.placementControls.classList.toggle('hidden', !canPlace);
   els.aimingControls.classList.toggle('hidden', canPlace || isOver);
@@ -735,6 +808,18 @@ function renderGameView() {
   els.powerSlider.disabled = !canAim;
   els.fineAimBtn.disabled = !canAim;
   els.resetSpinBtn.disabled = !canAim;
+
+  if (!isPractice && !appState.connected) {
+    els.shootBtn.textContent = 'Reconnecting...';
+  } else if (appState.animating || appState.shotPending) {
+    els.shootBtn.textContent = 'Shooting...';
+  } else if (!amSeated) {
+    els.shootBtn.textContent = 'Spectating';
+  } else if (!myTurn) {
+    els.shootBtn.textContent = 'Wait for Turn';
+  } else {
+    els.shootBtn.textContent = 'Take Shot';
+  }
 
   const showNomination = canAim && game.targetPhase === 'color' && !game.freeBallActive;
   els.nominationBar.classList.toggle('hidden', !showNomination);
@@ -771,7 +856,7 @@ function renderGameView() {
     }
   }
 
-  const showPlayAgain = myTurn && game.canPlayAgain && !appState.animating && !isOver;
+  const showPlayAgain = myTurn && game.canPlayAgain && !appState.animating && !appState.shotPending && !isOver;
   const showFreeBall = canAim && game.freeBallAvailable;
   els.foulOptionsBar.classList.toggle('hidden', !showPlayAgain && !showFreeBall);
   els.playAgainBtn.classList.toggle('hidden', !showPlayAgain);
@@ -782,11 +867,15 @@ function renderGameView() {
   const activeSeat = !isPractice && room ? room.seats.find((s) => s.id === activeShooter?.id) : null;
   const activeDisconnected = Boolean(activeSeat && !activeSeat.connected);
   els.skipDisconnectedBtn.classList.toggle('hidden', !isHost || !activeDisconnected || isOver);
-  els.concedeBtn.classList.toggle('hidden', isPractice || !myTurn || isOver || appState.animating);
+  els.concedeBtn.classList.toggle('hidden', isPractice || !myTurn || isOver || appState.animating || appState.shotPending);
   els.spectatorNote.classList.toggle('hidden', amSeated);
   els.turnWaitNote.classList.toggle('hidden', !amSeated || myTurn || isOver || appState.animating);
-  if (!els.turnWaitNote.classList.contains('hidden') && activeShooter) {
-    els.turnWaitNote.textContent = `Waiting for ${activeShooter.name} to play.`;
+  if (!els.turnWaitNote.classList.contains('hidden')) {
+    if (!appState.connected && !isPractice) {
+      els.turnWaitNote.textContent = 'Reconnecting to the room...';
+    } else if (activeShooter) {
+      els.turnWaitNote.textContent = `Waiting for ${activeShooter.name} to play.`;
+    }
   }
 }
 
@@ -831,6 +920,7 @@ function copyInviteLink() {
 
 function leaveCurrentTable() {
   clearAlert();
+  clearShotPending();
   appState.animating = false;
   appState.animBalls = null;
   appState.strikeAnim = null;
@@ -850,6 +940,7 @@ function leaveCurrentTable() {
 
 function startSoloPractice(nextFrame = false) {
   clearAlert();
+  clearShotPending();
   if (appState.mode === 'room') {
     socket.emit('room:leave', {}, () => {});
     appState.room = null;
@@ -863,7 +954,7 @@ function startSoloPractice(nextFrame = false) {
   appState.strikeAnim = null;
   appState.practiceGame = createFrameState({
     mode: 'practice',
-    players: [{ id: 'solo', name: appState.displayName, team: 0, cueId: appState.cueId }],
+    players: [{ id: appState.myPlayerId, name: appState.displayName, team: 0, cueId: appState.cueId }],
     previousFrames: prevFrames,
     frameNumber
   });
@@ -881,7 +972,12 @@ function joinRoomByCode(code) {
   }
   clearAlert();
   els.joinRoomSubmit.disabled = true;
-  socket.emit('room:join', { code: cleanCode, name: appState.displayName, cueId: appState.cueId }, (res) => {
+  socket.emit('room:join', {
+    code: cleanCode,
+    playerId: appState.myPlayerId,
+    name: appState.displayName,
+    cueId: appState.cueId
+  }, (res) => {
     els.joinRoomSubmit.disabled = false;
     if (!res || !res.ok) {
       showAlert(res?.error || 'Could not join room.');
@@ -890,9 +986,37 @@ function joinRoomByCode(code) {
     appState.mode = 'room';
     appState.room = res.room;
     updateUrlRoomParam(res.room.code);
-    if (res.role === 'spectator') {
+    if (res.reconnected) {
+      showAlert(`Reconnected to your seat in room ${res.room.code}.`, 'success');
+    } else if (res.role === 'spectator') {
       showAlert(`Joined room ${res.room.code} as a spectator.`, 'success');
     }
+    renderUI();
+  });
+}
+
+function rejoinCurrentRoom() {
+  if (appState.mode !== 'room' || !appState.room?.code) return;
+  const code = appState.room.code;
+  socket.emit('room:rejoin', {
+    code,
+    playerId: appState.myPlayerId,
+    name: appState.displayName,
+    cueId: appState.cueId
+  }, (res) => {
+    clearShotPending();
+    if (!res || !res.ok) {
+      appState.mode = 'lobby';
+      appState.room = null;
+      appState.animating = false;
+      appState.animBalls = null;
+      updateUrlRoomParam(null);
+      renderUI();
+      showAlert(res?.error || 'Room expired while disconnected.');
+      return;
+    }
+    appState.room = res.room;
+    if (appState.hasConnectionAlert) clearAlert();
     renderUI();
   });
 }
@@ -900,13 +1024,17 @@ function joinRoomByCode(code) {
 // Socket listeners
 socket.on('connect', () => {
   appState.connected = true;
-  appState.mySocketId = socket.id;
   const transport = socket.io?.engine?.transport?.name || 'connected';
   els.connectionStatus.textContent = 'Connected';
   els.connectionStatus.title = `Connected via ${transport}`;
   els.connectionStatus.className = 'connection-badge connected';
   els.createRoomSubmit.disabled = false;
   els.joinRoomSubmit.disabled = false;
+
+  if (appState.mode === 'room' && appState.room?.code) {
+    rejoinCurrentRoom();
+    return;
+  }
 
   if (appState.hasConnectionAlert) {
     clearAlert();
@@ -921,22 +1049,28 @@ socket.on('connect', () => {
 
 socket.on('disconnect', (reason) => {
   appState.connected = false;
+  clearShotPending();
   console.warn('Snooker socket disconnected:', reason);
   els.connectionStatus.textContent = 'Disconnected';
   els.connectionStatus.title = `Disconnected (${reason})`;
   els.connectionStatus.className = 'connection-badge disconnected';
   if (appState.mode === 'room') {
-    showAlert(`Connection lost (${reason}). Reconnecting automatically...`, 'error', { isConnectionAlert: true });
+    showAlert(`Connection lost (${reason}). Reconnecting to your seat...`, 'error', { isConnectionAlert: true });
+    renderUI();
   }
 });
 
 socket.on('connect_error', (err) => {
   appState.connected = false;
+  clearShotPending();
   const msg = err?.message || 'network error';
   console.warn('Snooker socket connect_error:', msg);
   els.connectionStatus.textContent = 'Reconnecting...';
   els.connectionStatus.title = `Connection error: ${msg}`;
   els.connectionStatus.className = 'connection-badge disconnected';
+  if (appState.mode === 'room') {
+    renderUI();
+  }
 });
 
 socket.on('room:state', (room) => {
@@ -945,6 +1079,7 @@ socket.on('room:state', (room) => {
     appState.pendingResultRoom = room;
     return;
   }
+  clearShotPending();
   const prevTurn = appState.room?.game?.turnIndex;
   const prevPhase = appState.room?.game?.phase;
   appState.room = room;
@@ -964,7 +1099,28 @@ socket.on('aim:update', (remoteAim) => {
 
 socket.on('shot:played', (payload) => {
   if (appState.mode !== 'room') return;
+  // If the phone tab is hidden/backgrounded, skip straight to authoritative post-shot state.
+  if (document.visibilityState === 'hidden') {
+    clearShotPending();
+    appState.animating = false;
+    appState.animBalls = null;
+    appState.strikeAnim = null;
+    appState.room = payload.resultRoom;
+    renderUI();
+    return;
+  }
   startShotAnimation(payload.preBalls, payload.shot, payload.resultRoom, null, payload.cueId);
+});
+
+// Wake mobile browsers cleanly after app switch or screen unlock.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (appState.animating && (appState.pendingResultRoom || appState.pendingPracticeResult)) {
+    finishShotAnimation();
+  }
+  if (appState.mode === 'room' && !socket.connected) {
+    socket.connect();
+  }
 });
 
 // UI event wiring
@@ -1019,7 +1175,13 @@ els.createRoomForm.addEventListener('submit', (e) => {
   const maxPlayers = mode === 'teams' ? 4 : Number(els.createMaxSelect.value);
 
   els.createRoomSubmit.disabled = true;
-  socket.emit('room:create', { name: appState.displayName, mode, maxPlayers, cueId: appState.cueId }, (res) => {
+  socket.emit('room:create', {
+    playerId: appState.myPlayerId,
+    name: appState.displayName,
+    mode,
+    maxPlayers,
+    cueId: appState.cueId
+  }, (res) => {
     els.createRoomSubmit.disabled = false;
     if (!res || !res.ok) {
       showAlert(res?.error || 'Could not create room.');

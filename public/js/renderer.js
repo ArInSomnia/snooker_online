@@ -18,6 +18,29 @@ import {
 import { getCueDesign } from '/shared/cues.js';
 import { computeAimPreview } from '/shared/physics.js';
 
+// Fallback path helper so older mobile Safari / WebViews without ctx.roundRect never throw.
+function traceRoundedRect(ctx, x, y, w, h, radii) {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, radii);
+    return;
+  }
+  const [tl, tr, br, bl] = Array.isArray(radii)
+    ? [radii[0] || 0, radii[1] || 0, radii[2] || 0, radii[3] || 0]
+    : [radii || 0, radii || 0, radii || 0, radii || 0];
+  ctx.beginPath();
+  ctx.moveTo(x + tl, y);
+  ctx.lineTo(x + w - tr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + tr);
+  ctx.lineTo(x + w, y + h - br);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - br, y + h);
+  ctx.lineTo(x + bl, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - bl);
+  ctx.lineTo(x, y + tl);
+  ctx.quadraticCurveTo(x, y, x + tl, y);
+  ctx.closePath();
+}
+
 export function drawCueGeometry(ctx, cue, { startX = 0, length = 310, tipHalf = 2.6, buttHalf = 6.4, withShadow = true }) {
   const tipLen = 5;
   const ferruleLen = 9;
@@ -42,8 +65,7 @@ export function drawCueGeometry(ctx, cue, { startX = 0, length = 310, tipHalf = 
 
   // Chalked leather tip
   ctx.fillStyle = cue.tip;
-  ctx.beginPath();
-  ctx.roundRect(startX, -tipHalf, tipLen, tipHalf * 2, [2.5, 0, 0, 2.5]);
+  traceRoundedRect(ctx, startX, -tipHalf, tipLen, tipHalf * 2, [2.5, 0, 0, 2.5]);
   ctx.fill();
 
   // Ferrule
@@ -133,8 +155,7 @@ export function drawCueGeometry(ctx, cue, { startX = 0, length = 310, tipHalf = 
 
   // Rubber butt bumper
   ctx.fillStyle = cue.bumper;
-  ctx.beginPath();
-  ctx.roundRect(buttEndX, -buttEndHalf, bumperLen, buttEndHalf * 2, [0, 3, 3, 0]);
+  traceRoundedRect(ctx, buttEndX, -buttEndHalf, bumperLen, buttEndHalf * 2, [0, 3, 3, 0]);
   ctx.fill();
 
   // Subtle cylindrical specular highlight running along the upper edge
@@ -226,14 +247,12 @@ export class TableRenderer {
     woodGrad.addColorStop(1, '#391a11');
 
     ctx.fillStyle = woodGrad;
-    ctx.beginPath();
-    ctx.roundRect(0, 0, CANVAS_W, CANVAS_H, 16);
+    traceRoundedRect(ctx, 0, 0, CANVAS_W, CANVAS_H, 16);
     ctx.fill();
 
     ctx.strokeStyle = '#7e4733';
     ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(3, 3, CANVAS_W - 6, CANVAS_H - 6, 14);
+    traceRoundedRect(ctx, 3, 3, CANVAS_W - 6, CANVAS_H - 6, 14);
     ctx.stroke();
 
     // Brass corner and middle pocket plates
@@ -248,8 +267,7 @@ export class TableRenderer {
       [CANVAS_W - 48, CANVAS_H - 48, 48, 48]
     ];
     for (const [x, y, w, h] of cornerPlates) {
-      ctx.beginPath();
-      ctx.roundRect(x, y, w, h, 10);
+      traceRoundedRect(ctx, x, y, w, h, 10);
       ctx.fill();
       ctx.stroke();
     }
@@ -259,8 +277,7 @@ export class TableRenderer {
       [RAIL_W + TABLE_W / 2 - 28, CANVAS_H - 26, 56, 26]
     ];
     for (const [x, y, w, h] of midPlates) {
-      ctx.beginPath();
-      ctx.roundRect(x, y, w, h, 4);
+      traceRoundedRect(ctx, x, y, w, h, 4);
       ctx.fill();
       ctx.stroke();
     }

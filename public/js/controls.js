@@ -1,5 +1,13 @@
 import { clampPointToD, isValidCuePlacement, computeAimPreview } from '/shared/physics.js';
 
+function trySetPointerCapture(el, pointerId) {
+  try {
+    el.setPointerCapture(pointerId);
+  } catch {
+    // Ignore synthetic or unsupported touch capture calls on older mobile WebViews.
+  }
+}
+
 export class ShotControls {
   constructor({
     canvas,
@@ -39,10 +47,12 @@ export class ShotControls {
 
     this.aim = { angle: 0, power: 0.45, spinX: 0, spinY: 0 };
     this.fineAim = false;
-    this.draggingCanvas = false;
-    this.draggingSpin = false;
+    this.activeCanvasPointerId = null;
+    this.activeSpinPointerId = null;
     this.lastPointerAngle = null;
     this.lastAimEmitAt = 0;
+    this.lastPlaceEmitAt = 0;
+    this.pendingPlacePoint = null;
 
     this.bindEvents();
     this.updateSpinUI();
@@ -109,6 +119,14 @@ export class ShotControls {
     this.onAimChange(this.getAim());
   }
 
+  emitPlaceCue(x, y, force = false) {
+    this.pendingPlacePoint = { x, y };
+    const now = performance.now();
+    if (!force && now - this.lastPlaceEmitAt < 70) return;
+    this.lastPlaceEmitAt = now;
+    this.onPlaceCue(x, y);
+  }
+
   updateSpinUI() {
     const leftPct = 50 + this.aim.spinX * 38;
     const topPct = 50 - this.aim.spinY * 38;
@@ -127,7 +145,7 @@ export class ShotControls {
 
   canInteract() {
     const ctx = this.getState();
-    return Boolean(ctx && ctx.game && ctx.isMyTurn && !ctx.isAnimating);
+    return Boolean(ctx && ctx.game && ctx.isMyTurn && !ctx.isAnimating && !ctx.shotPending);
   }
 
   handleCanvasPointer(event, isInitialPress) {
@@ -138,7 +156,13 @@ export class ShotControls {
     if (game.phase === 'placing_cue') {
       const clamped = clampPointToD(tablePt.x, tablePt.y);
       if (isValidCuePlacement(clamped.x, clamped.y, balls)) {
-        this.onPlaceCue(clamped.x, clamped.y);
+        // Update local cue ball immediately for smooth 60fps touch drag while throttling network sync.
+        const cue = balls.find((b) => b.id === 'cue');
+        if (cue) {
+          cue.x = clamped.x;
+          cue.y = clamped.y;
+        }
+        this.emitPlaceCue(clamped.x, clamped.y, isInitialPress);
       }
       return;
     }
@@ -187,35 +211,48 @@ export class ShotControls {
     this.emitAim(false);
   }
 
+  syncPowerFromSlider(forceEmit = false) {
+    const pct = Math.max(5, Math.min(100, Number(this.powerSlider.value) || 45));
+    this.aim.power = pct / 100;
+    this.powerPercent.textContent = `${pct}%`;
+    this.emitAim(forceEmit);
+  }
+
   bindEvents() {
     this.canvas.addEventListener('pointerdown', (e) => {
       if (!this.canInteract()) return;
-      this.draggingCanvas = true;
+      if (this.activeCanvasPointerId !== null) return;
+      this.activeCanvasPointerId = e.pointerId;
       this.lastPointerAngle = null;
-      this.canvas.setPointerCapture(e.pointerId);
+      this.pendingPlacePoint = null;
+      trySetPointerCapture(this.canvas, e.pointerId);
       this.handleCanvasPointer(e, true);
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
-      if (!this.draggingCanvas) return;
+      if (e.pointerId !== this.activeCanvasPointerId) return;
       this.handleCanvasPointer(e, false);
     });
 
-    const endCanvasDrag = () => {
-      if (!this.draggingCanvas) return;
-      this.draggingCanvas = false;
+    const endCanvasDrag = (e) => {
+      if (this.activeCanvasPointerId === null) return;
+      if (e && e.pointerId !== undefined && e.pointerId !== this.activeCanvasPointerId) return;
+      this.activeCanvasPointerId = null;
       this.lastPointerAngle = null;
-      this.emitAim(true);
+      if (this.pendingPlacePoint) {
+        const { x, y } = this.pendingPlacePoint;
+        this.pendingPlacePoint = null;
+        this.emitPlaceCue(x, y, true);
+      } else {
+        this.emitAim(true);
+      }
     };
     this.canvas.addEventListener('pointerup', endCanvasDrag);
     this.canvas.addEventListener('pointercancel', endCanvasDrag);
+    this.canvas.addEventListener('lostpointercapture', endCanvasDrag);
 
-    this.powerSlider.addEventListener('input', () => {
-      const pct = Number(this.powerSlider.value) || 45;
-      this.aim.power = Math.max(0.05, Math.min(1, pct / 100));
-      this.powerPercent.textContent = `${pct}%`;
-      this.emitAim(false);
-    });
+    this.powerSlider.addEventListener('input', () => this.syncPowerFromSlider(false));
+    this.powerSlider.addEventListener('change', () => this.syncPowerFromSlider(true));
 
     this.fineAimBtn.addEventListener('click', () => {
       this.fineAim = !this.fineAim;
@@ -237,23 +274,26 @@ export class ShotControls {
 
     this.spinPad.addEventListener('pointerdown', (e) => {
       if (!this.canInteract()) return;
-      this.draggingSpin = true;
-      this.spinPad.setPointerCapture(e.pointerId);
+      if (this.activeSpinPointerId !== null) return;
+      this.activeSpinPointerId = e.pointerId;
+      trySetPointerCapture(this.spinPad, e.pointerId);
       this.updateSpinFromPointer(e.clientX, e.clientY);
     });
 
     this.spinPad.addEventListener('pointermove', (e) => {
-      if (!this.draggingSpin) return;
+      if (e.pointerId !== this.activeSpinPointerId) return;
       this.updateSpinFromPointer(e.clientX, e.clientY);
     });
 
-    const endSpinDrag = () => {
-      if (!this.draggingSpin) return;
-      this.draggingSpin = false;
+    const endSpinDrag = (e) => {
+      if (this.activeSpinPointerId === null) return;
+      if (e && e.pointerId !== undefined && e.pointerId !== this.activeSpinPointerId) return;
+      this.activeSpinPointerId = null;
       this.emitAim(true);
     };
     this.spinPad.addEventListener('pointerup', endSpinDrag);
     this.spinPad.addEventListener('pointercancel', endSpinDrag);
+    this.spinPad.addEventListener('lostpointercapture', endSpinDrag);
 
     this.spinPad.addEventListener('keydown', (e) => {
       if (!this.canInteract()) return;
