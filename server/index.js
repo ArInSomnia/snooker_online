@@ -66,7 +66,7 @@ io.on('connection', (socket) => {
     }
     socket.join(result.room.code);
     const serialized = roomManager.serializeRoom(result.room);
-    if (typeof ack === 'function') ack({ ok: true, room: serialized, role: result.role });
+    if (typeof ack === 'function') ack({ ok: true, room: serialized, role: result.role, playerId: result.playerId });
     broadcastRoom(result.room);
   });
 
@@ -78,7 +78,23 @@ io.on('connection', (socket) => {
     }
     socket.join(result.room.code);
     const serialized = roomManager.serializeRoom(result.room);
-    if (typeof ack === 'function') ack({ ok: true, room: serialized, role: result.role });
+    if (typeof ack === 'function') {
+      ack({ ok: true, room: serialized, role: result.role, reconnected: Boolean(result.reconnected), playerId: result.playerId });
+    }
+    broadcastRoom(result.room);
+  });
+
+  socket.on('room:rejoin', (payload = {}, ack) => {
+    const result = roomManager.rejoinRoom(socket.id, payload);
+    if (result.error) {
+      if (typeof ack === 'function') ack({ ok: false, error: result.error });
+      return;
+    }
+    socket.join(result.room.code);
+    const serialized = roomManager.serializeRoom(result.room);
+    if (typeof ack === 'function') {
+      ack({ ok: true, room: serialized, role: result.role, reconnected: Boolean(result.reconnected), playerId: result.playerId });
+    }
     broadcastRoom(result.room);
   });
 
@@ -90,6 +106,16 @@ io.on('connection', (socket) => {
       broadcastRoom(left.room);
     }
     if (typeof ack === 'function') ack({ ok: true });
+  });
+
+  socket.on('room:removeSeat', (payload = {}, ack) => {
+    const result = roomManager.removeDisconnectedSeat(socket.id, payload.targetPlayerId);
+    if (result.error) {
+      if (typeof ack === 'function') ack({ ok: false, error: result.error });
+      return;
+    }
+    if (typeof ack === 'function') ack({ ok: true });
+    broadcastRoom(result.room);
   });
 
   socket.on('player:rename', (payload = {}, ack) => {
@@ -244,7 +270,7 @@ io.on('connection', (socket) => {
 
   socket.on('aim:update', (payload = {}) => {
     const room = roomManager.getRoomBySocket(socket.id);
-    if (!roomManager.isActiveShooter(room, socket.id)) return;
+    if (!room || !roomManager.isActiveShooter(socket.id)) return;
     socket.to(room.code).emit('aim:update', {
       angle: Number(payload.angle) || 0,
       power: Number(payload.power) || 0.45,
@@ -264,17 +290,17 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
-    const left = roomManager.leaveRoom(socket.id);
-    if (left && !left.deleted && left.room) {
-      broadcastRoom(left.room);
+    const disconnected = roomManager.handleDisconnect(socket.id);
+    if (disconnected && !disconnected.deleted && disconnected.room) {
+      broadcastRoom(disconnected.room);
     }
   });
 });
 
-// Sweep abandoned rooms every 10 minutes to keep long-running free hosts lean.
+// Sweep idle and abandoned rooms every 5 minutes to keep memory lean on free hosting.
 const cleanupTimer = setInterval(() => {
   roomManager.pruneIdleRooms();
-}, 10 * 60 * 1000);
+}, 5 * 60 * 1000);
 cleanupTimer.unref();
 
 const PORT = Number(process.env.PORT) || 3000;
