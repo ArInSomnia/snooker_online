@@ -26,17 +26,24 @@ const allowedOrigins = (process.env.ALLOWED_ORIGIN || '')
   .filter(Boolean);
 
 const server = http.createServer(app);
+// Render's reverse proxy recommends 120s keep-alive timeouts so idle HTTP sockets do not drop at 5s.
+server.keepAliveTimeout = 120000;
+server.headersTimeout = 125000;
+
 const io = new Server(server, {
   ...(allowedOrigins.length > 0 ? { cors: { origin: allowedOrigins, methods: ['GET', 'POST'] } } : {}),
-  pingTimeout: 25000,
-  pingInterval: 15000
+  transports: ['websocket', 'polling'],
+  perMessageDeflate: false,
+  httpCompression: false,
+  pingTimeout: 60000,
+  pingInterval: 25000
 });
 
 const roomManager = new RoomManager();
 const startedAt = Date.now();
 
-app.use('/shared', express.static(path.join(ROOT_DIR, 'shared'), { maxAge: '5m' }));
-app.use(express.static(path.join(ROOT_DIR, 'public'), { maxAge: '5m' }));
+app.use('/shared', express.static(path.join(ROOT_DIR, 'shared'), { maxAge: 0, etag: true }));
+app.use(express.static(path.join(ROOT_DIR, 'public'), { maxAge: 0, etag: true }));
 
 app.get('/api/health', (_req, res) => {
   res.json({
