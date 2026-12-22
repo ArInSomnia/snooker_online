@@ -19,7 +19,12 @@ const NAME_STORAGE_KEY = 'snooker_online_display_name';
 const CUE_STORAGE_KEY = 'snooker_online_cue_id';
 const STRIKE_ANIM_MS = 180;
 
-const socket = window.io();
+const socket = window.io({
+  transports: ['websocket', 'polling'],
+  reconnection: true,
+  reconnectionDelay: 1000,
+  reconnectionDelayMax: 5000
+});
 const sound = new SoundEngine();
 
 const els = {
@@ -137,7 +142,8 @@ const appState = {
   animLastTs: 0,
   animAccumulator: 0,
   animSteps: 0,
-  pendingAutoJoinCode: null
+  pendingAutoJoinCode: null,
+  hasConnectionAlert: false
 };
 
 function loadSavedName() {
@@ -259,13 +265,15 @@ function selectCueDesign(cueId) {
   showAlert(`Cue switched to ${cue.name}.`, 'success');
 }
 
-function showAlert(message, kind = 'error') {
+function showAlert(message, kind = 'error', { isConnectionAlert = false } = {}) {
+  appState.hasConnectionAlert = isConnectionAlert;
   els.globalAlertText.textContent = message;
   els.globalAlert.classList.remove('hidden', 'success');
   if (kind === 'success') els.globalAlert.classList.add('success');
 }
 
 function clearAlert() {
+  appState.hasConnectionAlert = false;
   els.globalAlert.classList.add('hidden');
 }
 
@@ -893,10 +901,16 @@ function joinRoomByCode(code) {
 socket.on('connect', () => {
   appState.connected = true;
   appState.mySocketId = socket.id;
+  const transport = socket.io?.engine?.transport?.name || 'connected';
   els.connectionStatus.textContent = 'Connected';
+  els.connectionStatus.title = `Connected via ${transport}`;
   els.connectionStatus.className = 'connection-badge connected';
   els.createRoomSubmit.disabled = false;
   els.joinRoomSubmit.disabled = false;
+
+  if (appState.hasConnectionAlert) {
+    clearAlert();
+  }
 
   if (appState.pendingAutoJoinCode) {
     const code = appState.pendingAutoJoinCode;
@@ -905,13 +919,24 @@ socket.on('connect', () => {
   }
 });
 
-socket.on('disconnect', () => {
+socket.on('disconnect', (reason) => {
   appState.connected = false;
+  console.warn('Snooker socket disconnected:', reason);
   els.connectionStatus.textContent = 'Disconnected';
+  els.connectionStatus.title = `Disconnected (${reason})`;
   els.connectionStatus.className = 'connection-badge disconnected';
   if (appState.mode === 'room') {
-    showAlert('Connection to the snooker server was lost. Reconnecting automatically...');
+    showAlert(`Connection lost (${reason}). Reconnecting automatically...`, 'error', { isConnectionAlert: true });
   }
+});
+
+socket.on('connect_error', (err) => {
+  appState.connected = false;
+  const msg = err?.message || 'network error';
+  console.warn('Snooker socket connect_error:', msg);
+  els.connectionStatus.textContent = 'Reconnecting...';
+  els.connectionStatus.title = `Connection error: ${msg}`;
+  els.connectionStatus.className = 'connection-badge disconnected';
 });
 
 socket.on('room:state', (room) => {
@@ -985,7 +1010,7 @@ els.createModeSelect.addEventListener('change', () => {
 els.createRoomForm.addEventListener('submit', (e) => {
   e.preventDefault();
   if (!appState.connected) {
-    showAlert('Still connecting to the server. Try again in a moment.');
+    showAlert('Still connecting to the server. Try again in a moment.', 'error', { isConnectionAlert: true });
     return;
   }
   clearAlert();
@@ -1010,7 +1035,7 @@ els.createRoomForm.addEventListener('submit', (e) => {
 els.joinRoomForm.addEventListener('submit', (e) => {
   e.preventDefault();
   if (!appState.connected) {
-    showAlert('Still connecting to the server. Try again in a moment.');
+    showAlert('Still connecting to the server. Try again in a moment.', 'error', { isConnectionAlert: true });
     return;
   }
   saveDisplayName(els.lobbyNameInput.value || appState.displayName);
